@@ -70,6 +70,12 @@ export default function MealPrepDashboard({
   const [pickerSlot, setPickerSlot] = useState<{ dayIndex: number; mealSlot: MealSlot } | null>(null);
   const [activeRecipe, setActiveRecipe] = useState<Recipe | null>(null);
   const [showNewRecipe, setShowNewRecipe] = useState(false);
+  const [showBulkRecipe, setShowBulkRecipe] = useState(false);
+  const [bulkRecipeText, setBulkRecipeText] = useState(
+    'Soto Ayam Lamongan | Sayur & Kuah | 35 | 4 | 45000
+Tumis Kangkung Terasi | Sayur & Kuah | 15 | 4 | 15000
+Telur Balado | Lauk Utama | 20 | 4 | 25000'
+  );
   const [recipeFilter, setRecipeFilter] = useState<string>('Semua');
   const [recipeSearch, setRecipeSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -249,6 +255,52 @@ export default function MealPrepDashboard({
       setNewPrepNotes('');
       setNewInstructions('');
       notify('Menu baru ditambahkan ke Buku Menu');
+    }
+  }
+
+  const parsedBulkRecipes = useMemo(() => {
+    return bulkRecipeText
+      .split('
+')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const parts = line.split('|').map((s) => s.trim());
+        const rawCat = parts[1] || 'Lauk Utama';
+        const matchedCat = RECIPE_CATEGORIES.find(
+          (c) => c.toLowerCase() === rawCat.toLowerCase()
+        ) || 'Lauk Utama';
+        return {
+          title: parts[0] || 'Menu Baru',
+          category: matchedCat as RecipeCategory,
+          prep_minutes: Math.max(1, Number(parts[2]) || 20),
+          servings: Math.max(1, Number(parts[3]) || 4),
+          estimated_cost: Math.max(0, Number(parts[4]) || 25000),
+          calories: 300,
+          prep_notes: '',
+          instructions: '',
+          ingredients: [] as IngredientItem[],
+        };
+      });
+  }, [bulkRecipeText]);
+
+  async function handleBulkCreateRecipes(e: React.FormEvent) {
+    e.preventDefault();
+    if (parsedBulkRecipes.length === 0) return;
+
+    const payload = parsedBulkRecipes.map((r) => ({
+      ...r,
+      family_id: family.id,
+      created_by: initialProfile.id,
+    }));
+
+    const { data, error } = await supabase.from('recipes').insert(payload).select();
+    if (!error && data) {
+      setRecipes((prev) => [...data, ...prev]);
+      setShowBulkRecipe(false);
+      notify(`${data.length} menu berhasil ditambahkan sekaligus!`);
+    } else if (error) {
+      notify('Gagal menambah menu massal: ' + error.message);
     }
   }
 
@@ -565,6 +617,12 @@ export default function MealPrepDashboard({
                   placeholder="Cari menu..."
                   className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 />
+                <button
+                  onClick={() => setShowBulkRecipe(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-sm font-medium rounded-xl transition shrink-0"
+                >
+                  <Plus className="w-4 h-4" /> Tambah Massal
+                </button>
                 <button
                   onClick={() => setShowNewRecipe(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition shrink-0"
@@ -964,6 +1022,55 @@ export default function MealPrepDashboard({
             />
             <button type="submit" className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl">
               Simpan ke Buku Menu
+            </button>
+          </form>
+        </div>
+      )}
+
+      {showBulkRecipe && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <form onSubmit={handleBulkCreateRecipes} className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-semibold text-base">Tambah Menu Massal</h3>
+                <p className="text-xs text-slate-500">Masukkan 1 menu per baris untuk disimpan sekaligus.</p>
+              </div>
+              <button type="button" onClick={() => setShowBulkRecipe(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 text-slate-600">
+              <p className="font-medium text-slate-800">Format: Nama Menu | Kategori | Menit | Porsi | Estimasi Rp</p>
+              <p>Kategori valid: <span className="font-medium">Sarapan</span>, <span className="font-medium">Lauk Utama</span>, <span className="font-medium">Sayur &amp; Kuah</span>, <span className="font-medium">Camilan &amp; Bekal</span></p>
+            </div>
+
+            <textarea
+              rows={6}
+              required
+              value={bulkRecipeText}
+              onChange={(e) => setBulkRecipeText(e.target.value)}
+              placeholder="Soto Ayam | Sayur & Kuah | 30 | 4 | 40000"
+              className="w-full px-3 py-2.5 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            />
+
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>Terdeteksi: <strong>{parsedBulkRecipes.length} menu</strong> siap disimpan</span>
+              <button
+                type="button"
+                onClick={() => setBulkRecipeText('')}
+                className="text-rose-600 hover:underline"
+              >
+                Kosongkan
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={parsedBulkRecipes.length === 0}
+              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-medium rounded-xl transition"
+            >
+              Simpan {parsedBulkRecipes.length} Menu Sekaligus
             </button>
           </form>
         </div>
