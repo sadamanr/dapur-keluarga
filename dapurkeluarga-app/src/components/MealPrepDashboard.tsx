@@ -71,7 +71,9 @@ export default function MealPrepDashboard({
   const [activeRecipe, setActiveRecipe] = useState<Recipe | null>(null);
   const [showNewRecipe, setShowNewRecipe] = useState(false);
   const [showBulkRecipe, setShowBulkRecipe] = useState(false);
- const [bulkRecipeText, setBulkRecipeText] = useState(
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [bulkRecipeText, setBulkRecipeText] = useState(
     [
       'Soto Ayam Lamongan | Sayur & Kuah | 35 | 4 | 45000',
       'Tumis Kangkung Terasi | Sayur & Kuah | 15 | 4 | 15000',
@@ -90,7 +92,9 @@ export default function MealPrepDashboard({
   const [newCalories, setNewCalories] = useState(320);
   const [newPrepNotes, setNewPrepNotes] = useState('');
   const [newInstructions, setNewInstructions] = useState('');
-  const [newIngText, setNewIngText] = useState('Dada Ayam | 500 | gr | Protein | 28000');
+  const [newIngredients, setNewIngredients] = useState<IngredientItem[]>([
+    { name: 'Dada Ayam', qty: 500, unit: 'gr', category: 'Protein', est_price: 28000 },
+  ]);
 
   const [shopName, setShopName] = useState('');
   const [shopQty, setShopQty] = useState(1);
@@ -215,22 +219,7 @@ export default function MealPrepDashboard({
 
   async function handleCreateRecipe(e: React.FormEvent) {
     e.preventDefault();
-    const parsedIngredients: IngredientItem[] = newIngText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [name, qty, unit, category, est_price] = line.split('|').map((s) => s.trim());
-        return {
-          name: name || 'Bahan',
-          qty: Number(qty) || 1,
-          unit: unit || 'pcs',
-          category: (SHOPPING_CATEGORIES.includes(category as ShoppingCategory)
-            ? category
-            : 'Lainnya') as ShoppingCategory,
-          est_price: Number(est_price) || 0,
-        };
-      });
+    const parsedIngredients: IngredientItem[] = newIngredients.filter((i) => i.name.trim() !== '');
 
     const { data, error } = await supabase
       .from('recipes')
@@ -256,13 +245,15 @@ export default function MealPrepDashboard({
       setNewTitle('');
       setNewPrepNotes('');
       setNewInstructions('');
+      setNewIngredients([{ name: '', qty: 1, unit: 'pcs', category: 'Protein', est_price: 0 }]);
       notify('Menu baru ditambahkan ke Buku Menu');
     }
   }
 
- const parsedBulkRecipes = useMemo(() => {
+  const parsedBulkRecipes = useMemo(() => {
     return bulkRecipeText
-      .split('\n')
+      .split('
+')
       .map((line) => line.trim())
       .filter(Boolean)
       .map((line) => {
@@ -305,6 +296,75 @@ export default function MealPrepDashboard({
     }
   }
 
+  function openEditRecipe(rec: Recipe) {
+    setEditingRecipe(rec);
+    setNewTitle(rec.title);
+    setNewCategory(rec.category);
+    setNewPrepMin(rec.prep_minutes);
+    setNewServings(rec.servings);
+    setNewCost(rec.estimated_cost);
+    setNewCalories(rec.calories);
+    setNewPrepNotes(rec.prep_notes || '');
+    setNewInstructions(rec.instructions || '');
+    setNewIngredients(
+      rec.ingredients && rec.ingredients.length > 0
+        ? rec.ingredients.map((i) => ({ ...i }))
+        : [{ name: '', qty: 1, unit: 'pcs', category: 'Protein', est_price: 0 }]
+    );
+    setActiveRecipe(null);
+    setConfirmDeleteId(null);
+  }
+
+  async function handleUpdateRecipe(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingRecipe) return;
+    const parsedIngredients: IngredientItem[] = newIngredients.filter((i) => i.name.trim() !== '');
+
+    const { data, error } = await supabase
+      .from('recipes')
+      .update({
+        title: newTitle,
+        category: newCategory,
+        prep_minutes: newPrepMin,
+        servings: newServings,
+        estimated_cost: newCost,
+        calories: newCalories,
+        prep_notes: newPrepNotes,
+        instructions: newInstructions,
+        ingredients: parsedIngredients,
+      })
+      .eq('id', editingRecipe.id)
+      .select()
+      .single();
+
+    if (!error && data) {
+      setRecipes((prev) => prev.map((r) => (r.id === data.id ? data : r)));
+      setMealPlans((prev) =>
+        prev.map((m) => (m.recipe_id === data.id ? { ...m, recipe: data } : m))
+      );
+      setEditingRecipe(null);
+      setNewTitle('');
+      setNewPrepNotes('');
+      setNewInstructions('');
+      notify('Menu berhasil diperbarui');
+    } else if (error) {
+      notify('Gagal memperbarui menu: ' + error.message);
+    }
+  }
+
+  async function handleDeleteRecipe(id: string) {
+    const { error } = await supabase.from('recipes').delete().eq('id', id);
+    if (!error) {
+      setRecipes((prev) => prev.filter((r) => r.id !== id));
+      setMealPlans((prev) => prev.filter((m) => m.recipe_id !== id));
+      setActiveRecipe(null);
+      setConfirmDeleteId(null);
+      notify('Menu dihapus dari Buku Menu');
+    } else {
+      notify('Gagal menghapus menu: ' + error.message);
+    }
+  }
+
   async function handleAddShoppingItem(e: React.FormEvent) {
     e.preventDefault();
     if (!shopName.trim()) return;
@@ -340,6 +400,69 @@ export default function MealPrepDashboard({
       setShoppingItems((prev) =>
         prev.map((i) => (i.id === item.id ? { ...i, is_checked: nextChecked } : i))
       );
+    }
+  }
+
+  async function handleUpdateShoppingPrice(item: ShoppingItem, newPrice: number) {
+    const cleanPrice = Math.max(0, Math.round(newPrice || 0));
+    if (cleanPrice === item.estimated_price && cleanPrice === item.actual_price) return;
+
+    const { error: shopErr } = await supabase
+      .from('shopping_items')
+      .update({ estimated_price: cleanPrice, actual_price: cleanPrice })
+      .eq('id', item.id);
+
+    if (shopErr) {
+      notify('Gagal memperbarui harga: ' + shopErr.message);
+      return;
+    }
+
+    setShoppingItems((prev) =>
+      prev.map((i) =>
+        i.id === item.id ? { ...i, estimated_price: cleanPrice, actual_price: cleanPrice } : i
+      )
+    );
+
+    // Sinkronkan harga bahan ke Buku Menu (recipes) yang memakai bahan yang sama
+    const unitPrice = cleanPrice / (Number(item.quantity) || 1);
+    const targetName = item.name.trim().toLowerCase();
+    const targetUnit = (item.unit || '').trim().toLowerCase();
+
+    const updatedRecipes: Recipe[] = [];
+    for (const rec of recipes) {
+      const ings = rec.ingredients || [];
+      const hasMatch = ings.some((ing) => ing.name.trim().toLowerCase() === targetName);
+      if (!hasMatch) continue;
+
+      const nextIngs = ings.map((ing) => {
+        if (ing.name.trim().toLowerCase() !== targetName) return ing;
+        const sameUnit = (ing.unit || '').trim().toLowerCase() === targetUnit;
+        const nextEst = sameUnit
+          ? Math.round(unitPrice * (Number(ing.qty) || 1))
+          : cleanPrice;
+        return { ...ing, est_price: nextEst };
+      });
+      const nextCost = nextIngs.reduce((sum, ing) => sum + (Number(ing.est_price) || 0), 0);
+
+      const { data: recData } = await supabase
+        .from('recipes')
+        .update({ ingredients: nextIngs, estimated_cost: nextCost })
+        .eq('id', rec.id)
+        .select()
+        .single();
+
+      if (recData) updatedRecipes.push(recData);
+    }
+
+    if (updatedRecipes.length > 0) {
+      const mapUpdated = new Map(updatedRecipes.map((r) => [r.id, r]));
+      setRecipes((prev) => prev.map((r) => mapUpdated.get(r.id) || r));
+      setMealPlans((prev) =>
+        prev.map((m) => (mapUpdated.has(m.recipe_id) ? { ...m, recipe: mapUpdated.get(m.recipe_id) } : m))
+      );
+      notify(`Harga ${item.name} & ${updatedRecipes.length} menu di Buku Menu disinkronkan!`);
+    } else {
+      notify(`Harga ${item.name} diperbarui`);
     }
   }
 
@@ -610,26 +733,28 @@ export default function MealPrepDashboard({
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 <input
                   type="text"
                   value={recipeSearch}
                   onChange={(e) => setRecipeSearch(e.target.value)}
                   placeholder="Cari menu..."
-                  className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  className="w-full sm:w-48 px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 />
-                <button
-                  onClick={() => setShowBulkRecipe(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-sm font-medium rounded-xl transition shrink-0"
+                <div className="grid grid-cols-2 sm:flex items-center gap-2">
+                  <button
+                    onClick={() => setShowBulkRecipe(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs sm:text-sm font-medium rounded-xl transition shrink-0"
+                  >
+                    <Plus className="w-4 h-4" /> Tambah Massal
+                  </button>
+                  <button
+                  onClick={() => { setEditingRecipe(null); setNewTitle(''); setNewCategory('Lauk Utama'); setNewCost(30000); setNewPrepMin(25); setNewServings(4); setNewCalories(320); setNewPrepNotes(''); setNewInstructions(''); setNewIngredients([{ name: '', qty: 1, unit: 'pcs', category: 'Protein', est_price: 0 }]); setShowNewRecipe(true); }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-medium rounded-xl transition shrink-0"
                 >
-                  <Plus className="w-4 h-4" /> Tambah Massal
-                </button>
-                <button
-                  onClick={() => setShowNewRecipe(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition shrink-0"
-                >
-                  <Plus className="w-4 h-4" /> Menu Baru
-                </button>
+                    <Plus className="w-4 h-4" /> Menu Baru
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -795,11 +920,29 @@ export default function MealPrepDashboard({
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm font-medium text-slate-700">{formatRp(item.estimated_price)}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                          <span className="text-[11px] text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            defaultValue={item.actual_price ?? item.estimated_price}
+                            key={`${item.id}-${item.actual_price ?? item.estimated_price}`}
+                            onBlur={(e) => handleUpdateShoppingPrice(item, Number(e.target.value))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            title="Ubah harga bahan (otomatis sinkron ke Buku Menu)"
+                            className="w-20 text-right text-xs sm:text-sm font-medium text-slate-800 bg-transparent focus:outline-none"
+                          />
+                        </div>
                         <button
                           onClick={() => handleDeleteShopping(item.id)}
-                          className="text-slate-400 hover:text-rose-600"
+                          className="text-slate-400 hover:text-rose-600 p-1"
+                          title="Hapus item"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -921,7 +1064,7 @@ export default function MealPrepDashboard({
                 </span>
                 <h3 className="text-lg font-semibold text-slate-900 mt-1.5">{activeRecipe.title}</h3>
               </div>
-              <button onClick={() => setActiveRecipe(null)} className="text-slate-400 hover:text-slate-700">
+              <button onClick={() => { setActiveRecipe(null); setConfirmDeleteId(null); }} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -956,73 +1099,280 @@ export default function MealPrepDashboard({
                 <p className="text-sm text-slate-700 whitespace-pre-line">{activeRecipe.instructions}</p>
               </div>
             )}
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => openEditRecipe(activeRecipe)}
+                className="flex-1 py-2 px-3 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50 text-slate-700 text-xs font-medium transition"
+              >
+                Edit Menu
+              </button>
+              {confirmDeleteId === activeRecipe.id ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteRecipe(activeRecipe.id)}
+                    className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition"
+                  >
+                    Ya, Hapus
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="py-2 px-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(activeRecipe.id)}
+                  className="py-2 px-3 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-600 text-xs font-medium transition flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {showNewRecipe && (
+      {(showNewRecipe || editingRecipe) && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateRecipe} className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 max-h-[90vh] overflow-y-auto">
+          <form
+            onSubmit={editingRecipe ? handleUpdateRecipe : handleCreateRecipe}
+            className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base">Tambah Menu Baru</h3>
-              <button type="button" onClick={() => setShowNewRecipe(false)} className="text-slate-400 hover:text-slate-700">
+              <h3 className="font-semibold text-base">
+                {editingRecipe ? 'Edit Menu' : 'Tambah Menu Baru'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewRecipe(false);
+                  setEditingRecipe(null);
+                }}
+                className="text-slate-400 hover:text-slate-700"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <input
-              type="text"
-              required
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Nama Menu (mis: Soto Ayam Lamongan)"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value as RecipeCategory)}
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-              >
-                {RECIPE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-              <input
-                type="number"
-                value={newCost}
-                onChange={(e) => setNewCost(Number(e.target.value))}
-                placeholder="Estimasi Biaya (Rp)"
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <input type="number" value={newPrepMin} onChange={(e) => setNewPrepMin(Number(e.target.value))} placeholder="Menit" className="px-3 py-2 text-sm border border-slate-200 rounded-xl" />
-              <input type="number" value={newServings} onChange={(e) => setNewServings(Number(e.target.value))} placeholder="Porsi" className="px-3 py-2 text-sm border border-slate-200 rounded-xl" />
-              <input type="number" value={newCalories} onChange={(e) => setNewCalories(Number(e.target.value))} placeholder="Kalori" className="px-3 py-2 text-sm border border-slate-200 rounded-xl" />
-            </div>
+
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Bahan (format per baris: Nama | Qty | Satuan | Kategori | Harga)</label>
-              <textarea
-                rows={3}
-                value={newIngText}
-                onChange={(e) => setNewIngText(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-xl"
+              <label className="block text-xs font-medium text-slate-600 mb-1">Nama Menu</label>
+              <input
+                type="text"
+                required
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="Contoh: Soto Ayam Lamongan"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
               />
             </div>
-            <input
-              type="text"
-              value={newPrepNotes}
-              onChange={(e) => setNewPrepNotes(e.target.value)}
-              placeholder="Catatan meal prep (mis: Tahan 3 hari di kulkas)"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
-            />
-            <textarea
-              rows={2}
-              value={newInstructions}
-              onChange={(e) => setNewInstructions(e.target.value)}
-              placeholder="Langkah memasak singkat..."
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
-            />
-            <button type="submit" className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl">
-              Simpan ke Buku Menu
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Kategori</label>
+                <select
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value as RecipeCategory)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                >
+                  {RECIPE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-600">Estimasi Biaya (Rp)</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewCost(newIngredients.reduce((s, i) => s + (Number(i.est_price) || 0), 0))
+                    }
+                    className="text-[11px] text-emerald-700 hover:underline font-medium"
+                  >
+                    Hitung dari bahan
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={newCost}
+                  onChange={(e) => setNewCost(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Waktu (Menit)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={newPrepMin}
+                  onChange={(e) => setNewPrepMin(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Porsi (Orang)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={newServings}
+                  onChange={(e) => setNewServings(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Kalori (kkal)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCalories}
+                  onChange={(e) => setNewCalories(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">Daftar Bahan</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNewIngredients((prev) => [
+                      ...prev,
+                      { name: '', qty: 1, unit: 'pcs', category: 'Sayur & Buah', est_price: 0 },
+                    ])
+                  }
+                  className="text-xs font-medium text-emerald-700 hover:underline flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Tambah Bahan
+                </button>
+              </div>
+              <div className="space-y-2">
+                {newIngredients.map((ing, idx) => (
+                  <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Nama bahan (mis: Dada Ayam)"
+                        value={ing.name}
+                        onChange={(e) =>
+                          setNewIngredients((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
+                          )
+                        }
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                      />
+                      {newIngredients.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewIngredients((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-slate-400 hover:text-rose-600 px-1"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Qty"
+                        value={ing.qty}
+                        onChange={(e) =>
+                          setNewIngredients((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, qty: Number(e.target.value) } : item))
+                          )
+                        }
+                        className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Satuan"
+                        value={ing.unit}
+                        onChange={(e) =>
+                          setNewIngredients((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, unit: e.target.value } : item))
+                          )
+                        }
+                        className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                      />
+                      <select
+                        value={ing.category}
+                        onChange={(e) =>
+                          setNewIngredients((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, category: e.target.value as ShoppingCategory } : item
+                            )
+                          )
+                        }
+                        className="px-1.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                      >
+                        {SHOPPING_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        step={500}
+                        placeholder="Harga Rp"
+                        value={ing.est_price}
+                        onChange={(e) =>
+                          setNewIngredients((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, est_price: Number(e.target.value) } : item
+                            )
+                          )
+                        }
+                        className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Catatan Meal Prep</label>
+              <input
+                type="text"
+                value={newPrepNotes}
+                onChange={(e) => setNewPrepNotes(e.target.value)}
+                placeholder="Mis: Tahan 3 hari di kulkas chiller"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Cara Memasak Singkat</label>
+              <textarea
+                rows={2}
+                value={newInstructions}
+                onChange={(e) => setNewInstructions(e.target.value)}
+                placeholder="Langkah memasak singkat..."
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition"
+            >
+              {editingRecipe ? 'Simpan Perubahan' : 'Simpan ke Buku Menu'}
             </button>
           </form>
         </div>
