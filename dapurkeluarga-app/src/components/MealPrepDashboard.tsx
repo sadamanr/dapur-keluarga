@@ -252,8 +252,7 @@ export default function MealPrepDashboard({
 
   const parsedBulkRecipes = useMemo(() => {
     return bulkRecipeText
-      .split('
-')
+      .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
       .map((line) => {
