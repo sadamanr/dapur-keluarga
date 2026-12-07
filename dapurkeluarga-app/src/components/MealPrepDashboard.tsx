@@ -71,10 +71,12 @@ export default function MealPrepDashboard({
   const [activeRecipe, setActiveRecipe] = useState<Recipe | null>(null);
   const [showNewRecipe, setShowNewRecipe] = useState(false);
   const [showBulkRecipe, setShowBulkRecipe] = useState(false);
-  const [bulkRecipeText, setBulkRecipeText] = useState(
-    'Soto Ayam Lamongan | Sayur & Kuah | 35 | 4 | 45000
-Tumis Kangkung Terasi | Sayur & Kuah | 15 | 4 | 15000
-Telur Balado | Lauk Utama | 20 | 4 | 25000'
+ const [bulkRecipeText, setBulkRecipeText] = useState(
+    [
+      'Soto Ayam Lamongan | Sayur & Kuah | 35 | 4 | 45000',
+      'Tumis Kangkung Terasi | Sayur & Kuah | 15 | 4 | 15000',
+      'Telur Balado | Lauk Utama | 20 | 4 | 25000',
+    ].join('\n')
   );
   const [recipeFilter, setRecipeFilter] = useState<string>('Semua');
   const [recipeSearch, setRecipeSearch] = useState('');
