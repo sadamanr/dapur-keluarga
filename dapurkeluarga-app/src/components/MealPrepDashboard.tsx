@@ -78,6 +78,7 @@ export default function MealPrepDashboard({
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showAddShop, setShowAddShop] = useState(false);
   const [showEditBudget, setShowEditBudget] = useState(false);
+  const [confirmClearAllShop, setConfirmClearAllShop] = useState(false);
   const [theme, setTheme] = useState<ThemeKey>('terracotta');
 
   useEffect(() => {
@@ -615,6 +616,18 @@ export default function MealPrepDashboard({
     if (!error) {
       setShoppingItems((prev) => prev.filter((i) => !i.is_checked));
       notify(`${checkedIds.length} item selesai dibersihkan`);
+    }
+  }
+
+  async function handleClearAllShopping() {
+    if (shoppingItems.length === 0) return;
+    const { error } = await supabase.from('shopping_items').delete().eq('family_id', family.id);
+    if (!error) {
+      setShoppingItems([]);
+      setConfirmClearAllShop(false);
+      notify('Semua list belanja berhasil dihapus');
+    } else {
+      notify('Gagal menghapus list belanja: ' + error.message);
     }
   }
 
@@ -1486,6 +1499,34 @@ export default function MealPrepDashboard({
                       Bersihkan ({checkedCount})
                     </button>
                   )}
+                  {shoppingItems.length > 0 && (
+                    confirmClearAllShop ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={handleClearAllShopping}
+                          className="text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1.5 rounded-xl transition"
+                        >
+                          Yakin Hapus?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearAllShop(false)}
+                          className="text-xs text-[#5C554C] px-2 py-1.5 rounded-xl border border-[#E9E1D4] hover:bg-[#FAF6EE]"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAllShop(true)}
+                        className="text-xs font-medium text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-xl border border-rose-200 transition"
+                      >
+                        Hapus Semua
+                      </button>
+                    )
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowAddShop((v) => !v)}
@@ -1653,30 +1694,75 @@ export default function MealPrepDashboard({
       </main>
 
       {pickerSlot && (
-        <div className="fixed inset-0 z-50 bg-[#2C2621]/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[80vh] flex flex-col">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base">
                 Pilih Menu — {DAYS[pickerSlot.dayIndex]} ({pickerSlot.mealSlot})
               </h3>
-              <button onClick={() => setPickerSlot(null)} className="text-[#9C9387] hover:text-[#433E37]">
+              <button
+                onClick={() => {
+                  setPickerSlot(null);
+                  setPickerSearch('');
+                  setPickerCategory('Semua');
+                }}
+                className="text-[#9C9387] hover:text-[#433E37]"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="overflow-y-auto space-y-2 pr-1">
-              {recipes.map((rec) => (
+
+            <input
+              type="text"
+              value={pickerSearch}
+              onChange={(e) => setPickerSearch(e.target.value)}
+              placeholder="Cari nama menu..."
+              className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20"
+            />
+
+            <div className="flex flex-wrap gap-1.5">
+              {['Semua', ...RECIPE_CATEGORIES].map((cat) => (
                 <button
-                  key={rec.id}
-                  onClick={() => handleAssignMeal(rec)}
-                  className="w-full text-left p-3 rounded-xl border border-[#E9E1D4] hover:border-[#C25E3B] hover:bg-[#FFF5F0] transition flex items-center justify-between"
+                  key={cat}
+                  type="button"
+                  onClick={() => setPickerCategory(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
+                    pickerCategory === cat
+                      ? 'bg-[#2C2621] text-white border-[#2C2621]'
+                      : 'bg-white text-[#5C554C] border-[#E9E1D4] hover:border-[#D6CBB9]'
+                  }`}
                 >
-                  <div>
-                    <p className="text-sm font-medium text-[#1F1D1A]">{rec.title}</p>
-                    <p className="text-xs text-[#787066]">{rec.category} · {rec.prep_minutes} mnt</p>
-                  </div>
-                  <span className="text-xs font-semibold text-[color:var(--brand-primary)]">{formatRp(rec.estimated_cost)}</span>
+                  {cat}
                 </button>
               ))}
+            </div>
+
+            <div className="overflow-y-auto space-y-2 pr-1">
+              {recipes
+                .filter((r) => {
+                  const matchCat = pickerCategory === 'Semua' || r.category === pickerCategory;
+                  const matchSearch = r.title.toLowerCase().includes(pickerSearch.toLowerCase());
+                  return matchCat && matchSearch;
+                })
+                .map((rec) => (
+                  <button
+                    key={rec.id}
+                    onClick={() => {
+                      handleAssignMeal(rec);
+                      setPickerSearch('');
+                      setPickerCategory('Semua');
+                    }}
+                    className="w-full text-left p-3 rounded-xl border border-[#E9E1D4] hover:border-[#C25E3B] hover:bg-[#FFF5F0] transition flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#1F1D1A] truncate">{rec.title}</p>
+                      <p className="text-xs text-[#787066]">{rec.category} · {rec.prep_minutes} mnt</p>
+                    </div>
+                    <span className="text-xs font-semibold shrink-0" style={{ color: activeTheme.primary }}>
+                      {formatRp(rec.estimated_cost)}
+                    </span>
+                  </button>
+                ))}
             </div>
           </div>
         </div>
