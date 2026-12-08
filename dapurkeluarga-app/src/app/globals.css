@@ -3,6 +3,21 @@
 @tailwind utilities;
 
 body {
-  background-color: #faf9f6;
-  color: #0f172a;
+  background-color: #fbf7f0;
+  color: #1f1d1a;
+}
+
+@keyframes tabFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tab-animate {
+  animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1);
 }
