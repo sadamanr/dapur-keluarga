@@ -109,6 +109,8 @@ export default function MealPrepDashboard({
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>(initialShoppingItems);
 
   const [pickerSlot, setPickerSlot] = useState<{ dayIndex: number; mealSlot: MealSlot } | null>(null);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerCategory, setPickerCategory] = useState<string>('Semua');
   const [activeRecipe, setActiveRecipe] = useState<Recipe | null>(null);
   const [showNewRecipe, setShowNewRecipe] = useState(false);
   const [showBulkRecipe, setShowBulkRecipe] = useState(false);
