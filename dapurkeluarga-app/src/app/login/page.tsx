@@ -76,24 +76,24 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-12 bg-[#FAF9F6]">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
+    <div className="min-h-screen flex items-center justify-center px-4 py-12 bg-[#FBF7F0]">
+      <div className="w-full max-w-md bg-white border border-[#E9E1D4] rounded-2xl p-8 shadow-sm">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-[#C25E3B] text-white flex items-center justify-center">
             <ChefHat className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold text-slate-900">DapurKeluarga</h1>
-            <p className="text-xs text-slate-500">Meal Prep, Buku Menu & Anggaran Belanja</p>
+            <h1 className="text-xl font-semibold text-[#1F1D1A]">DapurKeluarga</h1>
+            <p className="text-xs text-[#787066]">Meal Prep, Buku Menu & Anggaran Belanja</p>
           </div>
         </div>
 
-        <div className="flex gap-1 p-1 bg-slate-100 rounded-xl mb-6">
+        <div className="flex gap-1 p-1 bg-[#F3ECE1] rounded-xl mb-6">
           <button
             type="button"
             onClick={() => { setMode('login'); setError(null); setMessage(null); }}
             className={`flex-1 py-2 text-sm font-medium rounded-lg transition ${
-              mode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              mode === 'login' ? 'bg-white text-[#1F1D1A] shadow-sm' : 'text-[#787066]'
             }`}
           >
             Masuk
@@ -102,7 +102,7 @@ export default function LoginPage() {
             type="button"
             onClick={() => { setMode('register'); setError(null); setMessage(null); }}
             className={`flex-1 py-2 text-sm font-medium rounded-lg transition ${
-              mode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              mode === 'register' ? 'bg-white text-[#1F1D1A] shadow-sm' : 'text-[#787066]'
             }`}
           >
             Daftar Keluarga Baru
@@ -115,7 +115,7 @@ export default function LoginPage() {
           </div>
         )}
         {message && (
-          <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm">
+          <div className="mb-4 p-3 rounded-xl bg-[color:var(--brand-tint)] border border-[#F0C8B8] text-[color:var(--brand-primary)] text-sm">
             {message}
           </div>
         )}
@@ -124,34 +124,34 @@ export default function LoginPage() {
           {mode === 'register' && (
             <>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Nama Lengkap</label>
+                <label className="block text-xs font-medium text-[#5C554C] mb-1">Nama Lengkap</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Contoh: Ibu Rina"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20 focus:border-[#C25E3B]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Nama Keluarga</label>
+                  <label className="block text-xs font-medium text-[#5C554C] mb-1">Nama Keluarga</label>
                   <input
                     type="text"
                     required
                     value={familyName}
                     onChange={(e) => setFamilyName(e.target.value)}
                     placeholder="Keluarga Pratama"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20 focus:border-[#C25E3B]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Peran</label>
+                  <label className="block text-xs font-medium text-[#5C554C] mb-1">Peran</label>
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E9E1D4] rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20 focus:border-[#C25E3B]"
                   >
                     <option value="Ibu">Ibu</option>
                     <option value="Ayah">Ayah</option>
@@ -163,19 +163,19 @@ export default function LoginPage() {
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Email</label>
+            <label className="block text-xs font-medium text-[#5C554C] mb-1">Email</label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nama@email.com"
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+              className="w-full px-3.5 py-2.5 text-sm border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20 focus:border-[#C25E3B]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Kata Sandi</label>
+            <label className="block text-xs font-medium text-[#5C554C] mb-1">Kata Sandi</label>
             <input
               type="password"
               required
@@ -183,14 +183,14 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimal 6 karakter"
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+              className="w-full px-3.5 py-2.5 text-sm border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20 focus:border-[#C25E3B]"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-60"
+            className="w-full py-2.5 px-4 bg-[color:var(--brand-primary)] hover:opacity-90 text-white text-sm font-medium rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-60"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
             {mode === 'login' ? 'Masuk ke Dapur' : 'Buat Akun Keluarga'}
@@ -199,10 +199,10 @@ export default function LoginPage() {
 
         <div className="relative my-5">
           <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-200" />
+            <div className="w-full border-t border-[#E9E1D4]" />
           </div>
           <div className="relative flex justify-center text-xs">
-            <span className="bg-white px-2 text-slate-400">atau</span>
+            <span className="bg-white px-2 text-[#9C9387]">atau</span>
           </div>
         </div>
 
@@ -210,7 +210,7 @@ export default function LoginPage() {
           type="button"
           onClick={handleGoogleLogin}
           disabled={loading}
-          className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-medium rounded-xl transition flex items-center justify-center gap-2.5 disabled:opacity-60"
+          className="w-full py-2.5 px-4 bg-white hover:bg-[#FAF6EE] border border-[#E9E1D4] text-[#433E37] text-sm font-medium rounded-xl transition flex items-center justify-center gap-2.5 disabled:opacity-60"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24">
             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
