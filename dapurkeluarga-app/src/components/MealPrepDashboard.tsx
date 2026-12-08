@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import type {
@@ -16,15 +16,21 @@ import type {
   ShoppingItem,
 } from '@/types/database';
 import {
+  ArrowLeft,
   BookOpen,
   Calendar,
   Check,
   ChefHat,
   Clock,
+  LayoutDashboard,
   LogOut,
+  Palette,
+  Pencil,
   Plus,
   RefreshCw,
+  Settings,
   ShoppingCart,
+  Sparkles,
   Trash2,
   Users,
   Wallet,
@@ -32,6 +38,14 @@ import {
 } from 'lucide-react';
 
 const DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+
+type ThemeKey = 'terracotta' | 'sage' | 'ocean' | 'berry';
+const THEMES: Record<ThemeKey, { name: string; primary: string; hover: string; secondary: string; bg: string; tint: string }> = {
+  terracotta: { name: 'Coral Minimalis', primary: '#E05252', hover: '#C94141', secondary: '#10B981', bg: '#FFFFFF', tint: '#FEF2F2' },
+  sage: { name: 'Hijau Daun', primary: '#059669', hover: '#047857', secondary: '#0F766E', bg: '#FAF9F6', tint: '#ECFDF5' },
+  ocean: { name: 'Biru Laut', primary: '#2563EB', hover: '#1D4ED8', secondary: '#0D9488', bg: '#F8FAFC', tint: '#EFF6FF' },
+  berry: { name: 'Plum Elegan', primary: '#9D174D', hover: '#831843', secondary: '#4F46E5', bg: '#FDF8FA', tint: '#FDF2F8' },
+};
 const SLOTS: MealSlot[] = ['Sarapan', 'Makan Siang', 'Makan Malam'];
 const RECIPE_CATEGORIES: RecipeCategory[] = ['Sarapan', 'Lauk Utama', 'Sayur & Kuah', 'Camilan & Bekal'];
 const SHOPPING_CATEGORIES: ShoppingCategory[] = ['Protein', 'Sayur & Buah', 'Sembako', 'Bumbu & Lainnya', 'Lainnya'];
@@ -60,7 +74,33 @@ export default function MealPrepDashboard({
   const supabase = createClient();
   const router = useRouter();
 
-  const [tab, setTab] = useState<'planner' | 'recipes' | 'shopping' | 'family'>('planner');
+  const [tab, setTab] = useState<'dashboard' | 'planner' | 'recipes' | 'shopping'>('dashboard');
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showAddShop, setShowAddShop] = useState(false);
+  const [showEditBudget, setShowEditBudget] = useState(false);
+  const [theme, setTheme] = useState<ThemeKey>('terracotta');
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('dk_theme') as ThemeKey;
+      if (saved && THEMES[saved]) setTheme(saved);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const t = THEMES[theme] || THEMES.terracotta;
+    document.documentElement.style.setProperty('--brand-primary', t.primary);
+    document.documentElement.style.setProperty('--brand-secondary', t.secondary);
+    document.documentElement.style.setProperty('--brand-bg', t.bg);
+    document.documentElement.style.setProperty('--brand-tint', t.tint);
+  }, [theme]);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [authFamily, setAuthFamily] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [showAuthSwitch, setShowAuthSwitch] = useState(false);
   const [family, setFamily] = useState<Family>(initialFamily);
   const [members, setMembers] = useState<FamilyMember[]>(initialMembers);
   const [recipes, setRecipes] = useState<Recipe[]>(initialRecipes);
@@ -75,13 +115,14 @@ export default function MealPrepDashboard({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [bulkRecipeText, setBulkRecipeText] = useState(
     [
-      'Soto Ayam Lamongan | Sayur & Kuah | 35 | 4 | 45000',
-      'Tumis Kangkung Terasi | Sayur & Kuah | 15 | 4 | 15000',
-      'Telur Balado | Lauk Utama | 20 | 4 | 25000',
+      'Soto Ayam Lamongan | Sayur & Kuah | 35 | 4 | 45000 | Ayam Potong:750:gr:30000, Soun & Kol:1:paket:8000, Bumbu Soto:1:paket:7000',
+      'Tumis Kangkung Terasi | Sayur & Kuah | 15 | 4 | 15000 | Kangkung:2:ikat:8000, Bumbu Terasi:1:set:7000',
+      'Telur Balado | Lauk Utama | 20 | 4 | 25000 | Telur Ayam:8:butir:19000, Cabai & Bawang:1:set:6000',
     ].join('\n')
   );
   const [recipeFilter, setRecipeFilter] = useState<string>('Semua');
   const [recipeSearch, setRecipeSearch] = useState('');
+  const [shopFilter, setShopFilter] = useState<'all' | 'pending' | 'done'>('all');
   const [toast, setToast] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
@@ -174,6 +215,69 @@ export default function MealPrepDashboard({
     }
   }
 
+  async function handleAutoGenerateMealPrep() {
+    if (recipes.length === 0) {
+      notify('Tambahkan minimal 1 menu di Buku Menu terlebih dahulu');
+      return;
+    }
+
+    const breakfastPool = recipes.filter((r) => r.category === 'Sarapan');
+    const mainPool = recipes.filter((r) => r.category === 'Lauk Utama' || r.category === 'Sayur & Kuah');
+    const fallbackPool = recipes;
+
+    const pickFrom = (pool: Recipe[], offset: number) => {
+      const list = pool.length > 0 ? pool : fallbackPool;
+      return list[(offset + Math.floor(Math.random() * list.length)) % list.length];
+    };
+
+    const rows: {
+      family_id: string;
+      day_index: number;
+      meal_slot: MealSlot;
+      recipe_id: string;
+      servings: number;
+      updated_by: string;
+    }[] = [];
+
+    for (let dayIndex = 0; dayIndex < 7; dayIndex++) {
+      const bRec = pickFrom(breakfastPool, dayIndex);
+      const lRec = pickFrom(mainPool, dayIndex * 2);
+      let dRec = pickFrom(mainPool, dayIndex * 2 + 1);
+      if (mainPool.length > 1 && dRec.id === lRec.id) {
+        dRec = mainPool[(mainPool.findIndex((r) => r.id === lRec.id) + 1) % mainPool.length];
+      }
+
+      const pairs: [MealSlot, Recipe][] = [
+        ['Sarapan', bRec],
+        ['Makan Siang', lRec],
+        ['Makan Malam', dRec],
+      ];
+
+      for (const [slot, rec] of pairs) {
+        rows.push({
+          family_id: family.id,
+          day_index: dayIndex,
+          meal_slot: slot,
+          recipe_id: rec.id,
+          servings: rec.servings,
+          updated_by: initialProfile.id,
+        });
+      }
+    }
+
+    const { data, error } = await supabase
+      .from('meal_plans')
+      .upsert(rows, { onConflict: 'family_id,day_index,meal_slot' })
+      .select('*, recipe:recipes(*)');
+
+    if (!error && data) {
+      setMealPlans(data);
+      notify('Jadwal meal prep 7 hari berhasil dibuat otomatis!');
+    } else if (error) {
+      notify('Gagal membuat jadwal otomatis: ' + error.message);
+    }
+  }
+
   async function handleSyncToShopping() {
     if (mealPlans.length === 0) {
       notify('Jadwalkan minimal 1 menu terlebih dahulu');
@@ -251,6 +355,15 @@ export default function MealPrepDashboard({
   }
 
   const parsedBulkRecipes = useMemo(() => {
+    const guessCat = (ingName: string): ShoppingCategory => {
+      const n = ingName.toLowerCase();
+      if (/ayam|telur|ikan|daging|udang|tempe|tahu|bakso|lele|sosis|sapi/.test(n)) return 'Protein';
+      if (/sayur|kangkung|bayam|wortel|kentang|tomat|cabai|pisang|buah|brokoli|kol|sawi|buncis|labu|jagung/.test(n)) return 'Sayur & Buah';
+      if (/beras|oat|tepung|roti|mie|soun|bihun|kulit/.test(n)) return 'Sembako';
+      if (/bumbu|kecap|saus|gula|garam|santan|minyak|bawang|terasi|rempah/.test(n)) return 'Bumbu & Lainnya';
+      return 'Lainnya';
+    };
+
     return bulkRecipeText
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -261,16 +374,38 @@ export default function MealPrepDashboard({
         const matchedCat = RECIPE_CATEGORIES.find(
           (c) => c.toLowerCase() === rawCat.toLowerCase()
         ) || 'Lauk Utama';
+
+        const ingredients: IngredientItem[] = (parts[5] || '')
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .map((item) => {
+            const [name, qty, unit, est_price, cat] = item.split(':').map((x) => x.trim());
+            const matchedIngCat = SHOPPING_CATEGORIES.find(
+              (c) => c.toLowerCase() === (cat || '').toLowerCase()
+            );
+            return {
+              name: name || 'Bahan',
+              qty: Math.max(0.1, Number(qty) || 1),
+              unit: unit || 'pcs',
+              category: matchedIngCat || guessCat(name || ''),
+              est_price: Math.max(0, Number(est_price) || 0),
+            };
+          });
+
+        const ingTotal = ingredients.reduce((s, i) => s + i.est_price, 0);
+        const explicitCost = Number(parts[4]);
+
         return {
           title: parts[0] || 'Menu Baru',
           category: matchedCat as RecipeCategory,
           prep_minutes: Math.max(1, Number(parts[2]) || 20),
           servings: Math.max(1, Number(parts[3]) || 4),
-          estimated_cost: Math.max(0, Number(parts[4]) || 25000),
+          estimated_cost: explicitCost > 0 ? explicitCost : ingTotal > 0 ? ingTotal : 25000,
           calories: 300,
           prep_notes: '',
           instructions: '',
-          ingredients: [] as IngredientItem[],
+          ingredients,
         };
       });
   }, [bulkRecipeText]);
@@ -385,6 +520,7 @@ export default function MealPrepDashboard({
     if (!error && data) {
       setShoppingItems((prev) => [data, ...prev]);
       setShopName('');
+      setShowAddShop(false);
       notify('Item belanja ditambahkan');
     }
   }
@@ -472,6 +608,16 @@ export default function MealPrepDashboard({
     }
   }
 
+  async function handleClearCheckedShopping() {
+    const checkedIds = shoppingItems.filter((i) => i.is_checked).map((i) => i.id);
+    if (checkedIds.length === 0) return;
+    const { error } = await supabase.from('shopping_items').delete().in('id', checkedIds);
+    if (!error) {
+      setShoppingItems((prev) => prev.filter((i) => !i.is_checked));
+      notify(`${checkedIds.length} item selesai dibersihkan`);
+    }
+  }
+
   async function handleUpdateBudget(e: React.FormEvent) {
     e.preventDefault();
     const { data, error } = await supabase
@@ -482,6 +628,7 @@ export default function MealPrepDashboard({
       .single();
     if (!error && data) {
       setFamily(data);
+      setShowEditBudget(false);
       notify('Anggaran mingguan diperbarui');
     }
   }
@@ -507,6 +654,61 @@ export default function MealPrepDashboard({
     }
   }
 
+  function handleChangeTheme(nextTheme: ThemeKey) {
+    setTheme(nextTheme);
+    try {
+      localStorage.setItem('dk_theme', nextTheme);
+    } catch {}
+    notify(`Tema ${THEMES[nextTheme].name} diterapkan`);
+  }
+
+  async function handleSettingsAuth(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthLoading(true);
+    if (authMode === 'login') {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: authEmail,
+        password: authPassword,
+      });
+      if (error) notify('Gagal masuk: ' + error.message);
+      else {
+        notify('Berhasil masuk!');
+        router.refresh();
+        window.location.reload();
+      }
+    } else {
+      const { data, error } = await supabase.auth.signUp({
+        email: authEmail,
+        password: authPassword,
+        options: {
+          data: {
+            full_name: authName || 'Pengguna',
+            family_name: authFamily || 'Keluarga Saya',
+            role: 'Ibu',
+          },
+        },
+      });
+      if (error) {
+        notify('Gagal daftar: ' + error.message);
+      } else if (data.session) {
+        notify('Akun baru dibuat! Memuat ulang...');
+        router.refresh();
+        window.location.reload();
+      } else {
+        notify('Pendaftaran berhasil! Cek email untuk konfirmasi sebelum masuk.');
+      }
+    }
+    setAuthLoading(false);
+  }
+
+  async function handleSettingsGoogleLogin() {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
+    });
+    if (error) notify('Gagal login Google: ' + error.message);
+  }
+
   async function handleLogout() {
     await supabase.auth.signOut();
     router.push('/login');
@@ -519,149 +721,537 @@ export default function MealPrepDashboard({
     return matchCat && matchSearch;
   });
 
+  const activeTheme = THEMES[theme] || THEMES.terracotta;
+
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-slate-900">
+    <div
+      className="min-h-screen text-[#1F1D1A] transition-colors"
+      style={{
+        backgroundColor: activeTheme.bg,
+        ['--brand-primary' as string]: activeTheme.primary,
+        ['--brand-secondary' as string]: activeTheme.secondary,
+        ['--brand-tint' as string]: activeTheme.tint,
+      }}
+    >
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 bg-[#2C2621] text-white text-sm px-4 py-2.5 rounded-xl shadow-lg">
           {toast}
         </div>
       )}
 
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-[#E9E1D4]">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl text-white flex items-center justify-center" style={{ backgroundColor: activeTheme.primary }}>
               <ChefHat className="w-5 h-5" />
             </div>
             <div>
-              <span className="font-semibold text-slate-900 text-sm sm:text-base block leading-tight">
+              <span className="font-semibold text-[#1F1D1A] text-sm sm:text-base block leading-tight">
                 {family?.name || 'DapurKeluarga'}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-[#787066]">
                 Halo, {initialProfile?.full_name} ({initialProfile?.role})
               </span>
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+          <nav className="hidden md:flex items-center gap-0.5 bg-[#F3ECE1] p-1 rounded-xl">
             {[
+              { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
               { id: 'planner', label: 'Meal Prep', icon: Calendar },
               { id: 'recipes', label: 'Buku Menu', icon: BookOpen },
-              { id: 'shopping', label: 'List Belanja', icon: ShoppingCart },
-              { id: 'family', label: 'Keluarga', icon: Users },
+              { id: 'shopping', label: 'Belanja', icon: ShoppingCart },
             ].map((item) => {
               const Icon = item.icon;
               return (
                 <button
                   key={item.id}
                   onClick={() => setTab(item.id as typeof tab)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium transition ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
                     tab === item.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-[#1F1D1A] shadow-sm scale-[1.02]'
+                      : 'text-[#5C554C] hover:text-[#1F1D1A]'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-3.5 h-3.5" />
                   {item.label}
                 </button>
               );
             })}
           </nav>
 
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-rose-600 px-3 py-2 rounded-lg border border-slate-200 hover:border-rose-200 transition"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Keluar</span>
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowSettingsMenu((v) => !v)}
+              className={`flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-xl border transition ${
+                showSettingsMenu
+                  ? 'text-white border-transparent shadow-sm'
+                  : 'bg-white text-[#433E37] border-[#E9E1D4] hover:bg-[#FAF6EE]'
+              }`}
+              style={showSettingsMenu ? { backgroundColor: activeTheme.primary } : undefined}
+              title="Pengaturan Akun & Tema"
+            >
+              <Settings className="w-4 h-4" />
+              <span className="hidden sm:inline">Pengaturan</span>
+            </button>
+
+            {showSettingsMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowSettingsMenu(false)}
+                />
+                <div className="absolute right-0 mt-2 w-80 bg-white border border-[#E9E1D4] rounded-2xl shadow-xl z-50 p-4 space-y-4">
+                  {/* Info Akun */}
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#F1EBE1]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-white font-semibold text-xs shrink-0"
+                        style={{ backgroundColor: activeTheme.secondary }}
+                      >
+                        {(initialProfile?.full_name || 'U').charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#1F1D1A] truncate">
+                          {initialProfile?.full_name || 'Pengguna'}
+                        </p>
+                        <p className="text-[11px] text-[#787066] truncate">
+                          {initialProfile?.email}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="text-[11px] font-medium text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 transition shrink-0"
+                    >
+                      Keluar
+                    </button>
+                  </div>
+
+                  {/* Pilih Tema Warna */}
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#787066]">
+                      Warna Tampilan
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(Object.entries(THEMES) as [ThemeKey, typeof THEMES[ThemeKey]][]).map(([key, t]) => {
+                        const selected = theme === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => handleChangeTheme(key)}
+                            className="p-2 rounded-xl border text-left transition flex items-center justify-between gap-1.5"
+                            style={
+                              selected
+                                ? { borderColor: t.primary, backgroundColor: t.tint }
+                                : { borderColor: '#E9E1D4', backgroundColor: '#FFFFFF' }
+                            }
+                          >
+                            <span className="text-[11px] font-medium text-[#1F1D1A] truncate">{t.name}</span>
+                            <span className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/10" style={{ backgroundColor: t.primary }} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Toggle Ganti Akun / Daftar */}
+                  <div className="pt-2 border-t border-[#F1EBE1] space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowAuthSwitch((v) => !v)}
+                      className="w-full py-1.5 px-3 rounded-xl border border-[#E9E1D4] hover:bg-[#FAF6EE] text-[11px] font-medium text-[#433E37] transition"
+                    >
+                      {showAuthSwitch ? 'Tutup Form Akun' : 'Ganti Akun / Daftar Baru'}
+                    </button>
+
+                    {showAuthSwitch && (
+                      <div className="space-y-2">
+                        <div className="flex gap-1 p-0.5 bg-[#F3ECE1] rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setAuthMode('login')}
+                            className={`flex-1 py-1 text-[11px] font-medium rounded-md transition ${
+                              authMode === 'login' ? 'bg-white text-[#1F1D1A] shadow-sm' : 'text-[#787066]'
+                            }`}
+                          >
+                            Login
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAuthMode('register')}
+                            className={`flex-1 py-1 text-[11px] font-medium rounded-md transition ${
+                              authMode === 'register' ? 'bg-white text-[#1F1D1A] shadow-sm' : 'text-[#787066]'
+                            }`}
+                          >
+                            Daftar
+                          </button>
+                        </div>
+
+                        <form onSubmit={handleSettingsAuth} className="space-y-2">
+                          {authMode === 'register' && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="text"
+                                required
+                                value={authName}
+                                onChange={(e) => setAuthName(e.target.value)}
+                                placeholder="Nama"
+                                className="px-2.5 py-1.5 text-xs border border-[#E9E1D4] rounded-lg"
+                              />
+                              <input
+                                type="text"
+                                required
+                                value={authFamily}
+                                onChange={(e) => setAuthFamily(e.target.value)}
+                                placeholder="Keluarga"
+                                className="px-2.5 py-1.5 text-xs border border-[#E9E1D4] rounded-lg"
+                              />
+                            </div>
+                          )}
+                          <input
+                            type="email"
+                            required
+                            value={authEmail}
+                            onChange={(e) => setAuthEmail(e.target.value)}
+                            placeholder="Email"
+                            className="w-full px-2.5 py-1.5 text-xs border border-[#E9E1D4] rounded-lg"
+                          />
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={authPassword}
+                            onChange={(e) => setAuthPassword(e.target.value)}
+                            placeholder="Kata Sandi"
+                            className="w-full px-2.5 py-1.5 text-xs border border-[#E9E1D4] rounded-lg"
+                          />
+                          <button
+                            type="submit"
+                            disabled={authLoading}
+                            className="w-full py-2 hover:opacity-90 text-white text-xs font-medium rounded-lg transition disabled:opacity-60"
+                            style={{ backgroundColor: activeTheme.primary }}
+                          >
+                            {authLoading ? 'Memproses...' : authMode === 'login' ? 'Masuk' : 'Daftar & Masuk'}
+                          </button>
+                        </form>
+
+                        <button
+                          type="button"
+                          onClick={handleSettingsGoogleLogin}
+                          className="w-full py-1.5 px-3 bg-white hover:bg-[#FAF6EE] border border-[#E9E1D4] text-[#433E37] text-[11px] font-medium rounded-lg transition"
+                        >
+                          Lanjutkan dengan Google
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="flex md:hidden border-t border-slate-100 px-2 py-1.5 justify-around bg-white">
-          {[
-            { id: 'planner', label: 'Meal Prep', icon: Calendar },
-            { id: 'recipes', label: 'Menu', icon: BookOpen },
-            { id: 'shopping', label: 'Belanja', icon: ShoppingCart },
-            { id: 'family', label: 'Keluarga', icon: Users },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id as typeof tab)}
-                className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[11px] font-medium ${
-                  tab === item.id ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <p className="text-xs text-slate-500">Menu Terjadwal</p>
-            <p className="text-xl font-semibold text-slate-900 mt-1">{totalScheduled} / 21 Slot</p>
-            <p className="text-[11px] text-emerald-600 mt-1">{recipes.length} resep di buku menu</p>
-          </div>
+      {/* Fixed Bottom Navigation for Mobile */}
+      <nav className="fixed bottom-0 inset-x-0 z-40 flex md:hidden border-t border-[#E9E1D4] px-1 py-1 justify-around bg-white/95 backdrop-blur">
+        {[
+          { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
+          { id: 'planner', label: 'Meal Prep', icon: Calendar },
+          { id: 'recipes', label: 'Menu', icon: BookOpen },
+          { id: 'shopping', label: 'Belanja', icon: ShoppingCart },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id as typeof tab)}
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-medium transition-all duration-200 ${
+                tab === item.id ? 'text-[color:var(--brand-primary)] bg-[color:var(--brand-tint)] scale-105' : 'text-[#787066]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
 
-          <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <p className="text-xs text-slate-500">Anggaran Mingguan</p>
-            <p className="text-xl font-semibold text-slate-900 mt-1">{formatRp(weeklyBudget)}</p>
-            <div className="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${
-                  budgetUsedPct > 100 ? 'bg-rose-500' : budgetUsedPct > 80 ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}
-                style={{ width: `${budgetUsedPct}%` }}
-              />
+      <main className="max-w-6xl mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-20 md:pb-6 space-y-4">
+        <div key={tab} className="tab-animate space-y-6">
+        {tab === 'dashboard' && (() => {
+          const todayIdx = (new Date().getDay() + 6) % 7;
+          const todayPlans = mealPlans.filter((m) => m.day_index === todayIdx);
+          const pendingItems = shoppingItems.filter((i) => !i.is_checked).slice(0, 5);
+          const catColors: Record<string, string> = {
+            'Protein': '#6366F1',
+            'Sayur & Buah': '#10B981',
+            'Sembako': '#F59E0B',
+            'Bumbu & Lainnya': '#E05252',
+            'Lainnya': '#94A3B8',
+          };
+          return (
+            <div className="space-y-6">
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white border border-[#E9E1D4] rounded-2xl p-4 flex flex-col justify-between gap-2 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#787066]">Menu Terjadwal</span>
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ backgroundColor: activeTheme.tint, color: activeTheme.primary }}>
+                      <Calendar className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xl font-bold text-[#1F1D1A]">{totalScheduled} <span className="text-xs font-normal text-[#787066]">/ 21 Slot</span></p>
+                    <p className="text-[11px] mt-0.5 font-medium" style={{ color: activeTheme.secondary }}>{recipes.length} resep di buku menu</p>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#E9E1D4] rounded-2xl p-4 flex flex-col justify-between gap-2 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#787066]">Anggaran Mingguan</span>
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-[#EBF3EE] text-[#3D6B52]">
+                      <Wallet className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xl font-bold text-[#1F1D1A]">{formatRp(weeklyBudget)}</p>
+                    <div className="w-full h-1.5 bg-[#F3ECE1] rounded-full mt-1.5 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${budgetUsedPct}%`,
+                          backgroundColor: budgetUsedPct > 100 ? '#E11D48' : budgetUsedPct > 80 ? '#F59E0B' : activeTheme.secondary,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#E9E1D4] rounded-2xl p-4 flex flex-col justify-between gap-2 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#787066]">Estimasi &amp; Sisa</span>
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-amber-50 text-amber-600">
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xl font-bold text-[#1F1D1A]">{formatRp(totalEstimatedShopping)}</p>
+                    <p className={`text-[11px] mt-0.5 font-medium ${remainingBudget < 0 ? 'text-rose-600' : 'text-[#787066]'}`}>
+                      {remainingBudget >= 0 ? `Sisa ${formatRp(remainingBudget)}` : `Melebihi ${formatRp(Math.abs(remainingBudget))}`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#E9E1D4] rounded-2xl p-4 flex flex-col justify-between gap-2 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#787066]">Progres Belanja</span>
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-indigo-50 text-indigo-600">
+                      <ShoppingCart className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xl font-bold text-[#1F1D1A]">{checkedCount} <span className="text-xs font-normal text-[#787066]">/ {shoppingItems.length} Item</span></p>
+                    <p className="text-[11px] text-[#787066] mt-0.5">Terpakai: {formatRp(totalActualSpent)}</p>
+                  </div>
+                </div>
+              </section>
+
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Menu Hari Ini */}
+              <div className="bg-white border border-[#E9E1D4] rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-semibold text-base text-[#1F1D1A]">Menu Hari Ini ({DAYS[todayIdx]})</h2>
+                    <p className="text-xs text-[#787066]">Jadwal makan keluarga hari ini</p>
+                  </div>
+                  <button
+                    onClick={() => setTab('planner')}
+                    className="text-xs font-medium hover:underline"
+                    style={{ color: activeTheme.primary }}
+                  >
+                    Atur Jadwal
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  {SLOTS.map((slot) => {
+                    const plan = todayPlans.find((m) => m.meal_slot === slot);
+                    const rec = plan?.recipe || recipes.find((r) => r.id === plan?.recipe_id);
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => setPickerSlot({ dayIndex: todayIdx, mealSlot: slot })}
+                        className="w-full text-left p-3 rounded-xl bg-[#FAF6EE] hover:bg-[#F3ECE1]/70 border border-[#F1EBE1] hover:border-[#D6CBB9] flex items-center justify-between gap-2 transition"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-medium text-[#787066]">{slot}</p>
+                          <p className={`text-sm font-medium truncate ${rec ? 'text-[#1F1D1A]' : 'text-[#9C9387]'}`}>
+                            {rec ? rec.title : '+ Pilih menu'}
+                          </p>
+                        </div>
+                        {rec && (
+                          <span className="text-xs font-semibold text-[#433E37] shrink-0">
+                            {formatRp(rec.estimated_cost)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pengeluaran per Kategori */}
+              <div className="bg-white border border-[#E9E1D4] rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-semibold text-base text-[#1F1D1A]">Alokasi Anggaran</h2>
+                    <p className="text-xs text-[#787066]">Berdasarkan kategori belanja</p>
+                  </div>
+                  <button
+                    onClick={() => setTab('shopping')}
+                    className="text-xs font-medium hover:underline"
+                    style={{ color: activeTheme.primary }}
+                  >
+                    Detail
+                  </button>
+                </div>
+                <div className="space-y-3">
+                  {SHOPPING_CATEGORIES.map((cat) => {
+                    const catSum = shoppingItems
+                      .filter((i) => i.category === cat)
+                      .reduce((s, i) => s + (i.actual_price ?? i.estimated_price ?? 0), 0);
+                    if (catSum === 0 && cat === 'Lainnya') return null;
+                    const pct = Math.min(100, Math.round((catSum / Math.max(weeklyBudget, 1)) * 100));
+                    return (
+                      <div key={cat} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-medium text-[#433E37]">{cat}</span>
+                          <span className="font-semibold text-[#1F1D1A]">{formatRp(catSum)}</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-[#F3ECE1] rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{ width: `${pct}%`, backgroundColor: catColors[cat] || activeTheme.primary }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Belanja Cepat & Anggota */}
+              <div className="bg-white border border-[#E9E1D4] rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-semibold text-base text-[#1F1D1A]">Perlu Dibeli</h2>
+                    <p className="text-xs text-[#787066]">Checklist cepat item tersisa</p>
+                  </div>
+                  <button
+                    onClick={() => setTab('shopping')}
+                    className="text-xs font-medium hover:underline"
+                    style={{ color: activeTheme.primary }}
+                  >
+                    Semua ({shoppingItems.filter((i) => !i.is_checked).length})
+                  </button>
+                </div>
+                {pendingItems.length === 0 ? (
+                  <p className="text-xs text-[#787066] py-4 text-center bg-[#FAF6EE] rounded-xl">
+                    Semua item belanja sudah dibeli!
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#F1EBE1]">
+                    {pendingItems.map((item) => (
+                      <button
+                        key={item.id}
+                        onClick={() => handleToggleShopping(item)}
+                        className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-[#FAF6EE] px-1.5 rounded-lg transition"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-4 h-4 rounded border border-slate-300 shrink-0" />
+                          <span className="text-xs font-medium text-[#1F1D1A] truncate">
+                            {item.name} ({item.quantity} {item.unit})
+                          </span>
+                        </div>
+                        <span className="text-xs text-[#787066] shrink-0">{formatRp(item.estimated_price)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="pt-2 border-t border-[#F1EBE1] flex flex-wrap gap-1.5">
+                  {members.map((m) => (
+                    <span key={m.id} className="text-[11px] px-2.5 py-1 rounded-full bg-[#FAF6EE] border border-[#E9E1D4] text-[#433E37]">
+                      {m.name} ({m.role})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </section>
             </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <p className="text-xs text-slate-500">Estimasi & Sisa</p>
-            <p className="text-xl font-semibold text-slate-900 mt-1">{formatRp(totalEstimatedShopping)}</p>
-            <p className={`text-[11px] mt-1 ${remainingBudget < 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-              {remainingBudget >= 0 ? `Sisa ${formatRp(remainingBudget)}` : `Melebihi ${formatRp(Math.abs(remainingBudget))}`}
-            </p>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <p className="text-xs text-slate-500">Progres Belanja</p>
-            <p className="text-xl font-semibold text-slate-900 mt-1">
-              {checkedCount} / {shoppingItems.length} Item
-            </p>
-            <p className="text-[11px] text-slate-500 mt-1">Terpakai: {formatRp(totalActualSpent)}</p>
-          </div>
-        </section>
+          );
+        })()}
 
         {tab === 'planner' && (
           <section className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">Jadwal Meal Prep Mingguan</h2>
-                <p className="text-xs text-slate-500">Klik slot kosong untuk memilih menu dari Buku Menu keluarga.</p>
+                <h2 className="text-lg font-semibold text-[#1F1D1A]">Jadwal Meal Prep Mingguan</h2>
+                <p className="text-xs text-[#787066]">
+                  Klik slot untuk memilih menu · Total estimasi minggu ini:{' '}
+                  <strong className="text-[#1F1D1A]">
+                    {formatRp(mealPlans.reduce((s, p) => s + ((p.recipe || recipes.find((r) => r.id === p.recipe_id))?.estimated_cost || 0), 0))}
+                  </strong>
+                </p>
               </div>
-              <button
-                onClick={handleSyncToShopping}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition self-start"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Sinkronkan ke List Belanja
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleAutoGenerateMealPrep}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-[#FAF6EE] text-[#433E37] border border-[#E9E1D4] text-sm font-medium rounded-xl transition"
+                >
+                  <Sparkles className="w-4 h-4 text-[color:var(--brand-primary)]" />
+                  Auto Isi Minggu Ini
+                </button>
+                <button
+                  onClick={handleSyncToShopping}
+                  className="inline-flex items-center gap-2 px-4 py-2 hover:opacity-90 text-white text-sm font-medium rounded-xl transition" style={{ backgroundColor: activeTheme.primary }}
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Sinkronkan ke List Belanja
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {DAYS.map((day, dayIndex) => (
-                <div key={day} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                    <h3 className="font-semibold text-sm text-slate-900">{day}</h3>
-                    <span className="text-[11px] text-slate-400">
-                      {mealPlans.filter((m) => m.day_index === dayIndex).length}/3 menu
+              {DAYS.map((day, dayIndex) => {
+                const todayIndex = (new Date().getDay() + 6) % 7;
+                const isToday = dayIndex === todayIndex;
+                const dayPlans = mealPlans.filter((m) => m.day_index === dayIndex);
+                const dayCost = dayPlans.reduce((sum, p) => {
+                  const rec = p.recipe || recipes.find((r) => r.id === p.recipe_id);
+                  return sum + (rec?.estimated_cost || 0);
+                }, 0);
+                return (
+                <div
+                  key={day}
+                  className={`bg-white rounded-2xl p-4 space-y-3 border ${
+                    isToday ? 'border-[color:var(--brand-secondary)] ring-2 ring-[#3D6B52]/15' : 'border-[#E9E1D4]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between border-b border-[#F1EBE1] pb-2 gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="font-semibold text-sm text-[#1F1D1A]">{day}</h3>
+                      {isToday && (
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-[color:var(--brand-tint)] text-[color:var(--brand-secondary)]">
+                          Hari Ini
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-medium text-[#787066]">
+                      {dayCost > 0 ? `${formatRp(dayCost)} · ` : ''}{dayPlans.length}/3
                     </span>
                   </div>
 
@@ -672,14 +1262,14 @@ export default function MealPrepDashboard({
                       return (
                         <div
                           key={slot}
-                          className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/70 hover:border-emerald-200 transition"
+                          className="p-2.5 rounded-xl border border-[#F1EBE1] bg-[#FAF6EE] hover:border-[#F0C8B8] transition"
                         >
                           <div className="flex items-center justify-between mb-1">
-                            <span className="text-[11px] font-medium text-slate-500">{slot}</span>
+                            <span className="text-[11px] font-medium text-[#787066]">{slot}</span>
                             {plan && (
                               <button
                                 onClick={() => handleRemoveMeal(plan.id)}
-                                className="text-slate-400 hover:text-rose-600"
+                                className="text-[#9C9387] hover:text-rose-600"
                                 title="Hapus dari jadwal"
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -691,15 +1281,15 @@ export default function MealPrepDashboard({
                               onClick={() => setPickerSlot({ dayIndex, mealSlot: slot })}
                               className="text-left w-full"
                             >
-                              <p className="text-sm font-medium text-slate-900 line-clamp-1">{rec.title}</p>
-                              <p className="text-[11px] text-slate-500 mt-0.5">
+                              <p className="text-sm font-medium text-[#1F1D1A] line-clamp-1">{rec.title}</p>
+                              <p className="text-[11px] text-[#787066] mt-0.5">
                                 {rec.prep_minutes} mnt · {formatRp(rec.estimated_cost)}
                               </p>
                             </button>
                           ) : (
                             <button
                               onClick={() => setPickerSlot({ dayIndex, mealSlot: slot })}
-                              className="w-full py-1.5 text-xs text-emerald-700 hover:bg-emerald-50 rounded-lg border border-dashed border-emerald-200 flex items-center justify-center gap-1"
+                              className="w-full py-1.5 text-xs text-[color:var(--brand-primary)] hover:bg-[color:var(--brand-tint)] rounded-lg border border-dashed border-[#F0C8B8] flex items-center justify-center gap-1"
                             >
                               <Plus className="w-3.5 h-3.5" /> Pilih Menu
                             </button>
@@ -709,7 +1299,8 @@ export default function MealPrepDashboard({
                     })}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}
@@ -724,8 +1315,8 @@ export default function MealPrepDashboard({
                     onClick={() => setRecipeFilter(cat)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
                       recipeFilter === cat
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                        ? 'bg-[#2C2621] text-white border-[#2C2621]'
+                        : 'bg-white text-[#5C554C] border-[#E9E1D4] hover:border-[#D6CBB9]'
                     }`}
                   >
                     {cat}
@@ -738,18 +1329,18 @@ export default function MealPrepDashboard({
                   value={recipeSearch}
                   onChange={(e) => setRecipeSearch(e.target.value)}
                   placeholder="Cari menu..."
-                  className="w-full sm:w-48 px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  className="w-full sm:w-48 px-3 py-2 text-sm bg-white border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20"
                 />
                 <div className="grid grid-cols-2 sm:flex items-center gap-2">
                   <button
                     onClick={() => setShowBulkRecipe(true)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs sm:text-sm font-medium rounded-xl transition shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-[#FAF6EE] text-[#433E37] border border-[#E9E1D4] text-xs sm:text-sm font-medium rounded-xl transition shrink-0"
                   >
                     <Plus className="w-4 h-4" /> Tambah Massal
                   </button>
                   <button
                   onClick={() => { setEditingRecipe(null); setNewTitle(''); setNewCategory('Lauk Utama'); setNewCost(30000); setNewPrepMin(25); setNewServings(4); setNewCalories(320); setNewPrepNotes(''); setNewInstructions(''); setNewIngredients([{ name: '', qty: 1, unit: 'pcs', category: 'Protein', est_price: 0 }]); setShowNewRecipe(true); }}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-medium rounded-xl transition shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 hover:opacity-90 text-white text-xs sm:text-sm font-medium rounded-xl transition shrink-0" style={{ backgroundColor: activeTheme.primary }}
                 >
                     <Plus className="w-4 h-4" /> Menu Baru
                   </button>
@@ -757,280 +1348,318 @@ export default function MealPrepDashboard({
               </div>
             </div>
 
+            {filteredRecipes.length === 0 ? (
+              <div className="bg-white border border-[#E9E1D4] rounded-2xl p-8 text-center space-y-2">
+                <p className="text-sm font-medium text-[#1F1D1A]">Menu tidak ditemukan</p>
+                <p className="text-xs text-[#787066]">Coba ubah kata kunci pencarian atau pilih kategori lain.</p>
+                {(recipeSearch || recipeFilter !== 'Semua') && (
+                  <button
+                    type="button"
+                    onClick={() => { setRecipeSearch(''); setRecipeFilter('Semua'); }}
+                    className="mt-2 inline-flex px-3 py-1.5 text-xs font-medium rounded-xl border border-[#E9E1D4] hover:bg-[#FAF6EE] text-[#433E37]"
+                  >
+                    Reset Filter
+                  </button>
+                )}
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredRecipes.map((rec) => (
                 <div
                   key={rec.id}
                   onClick={() => setActiveRecipe(rec)}
-                  className="bg-white border border-slate-200 hover:border-emerald-300 rounded-2xl p-5 cursor-pointer transition flex flex-col justify-between"
+                  className="bg-white border border-[#E9E1D4] hover:border-[#E3A994] rounded-2xl p-5 cursor-pointer transition flex flex-col justify-between"
                 >
                   <div>
-                    <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 mb-2">
-                      {rec.category}
-                    </span>
-                    <h3 className="font-semibold text-base text-slate-900">{rec.title}</h3>
-                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">{rec.prep_notes || rec.instructions}</p>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[color:var(--brand-tint)] text-[color:var(--brand-primary)]">
+                        {rec.category}
+                      </span>
+                      <span
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                          (rec.ingredients || []).length > 0
+                            ? 'bg-[#F3ECE1] text-[#5C554C]'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {(rec.ingredients || []).length > 0
+                          ? `${rec.ingredients.length} bahan`
+                          : 'Perlu isi bahan'}
+                      </span>
+                    </div>
+                    <h3 className="font-semibold text-base text-[#1F1D1A]">{rec.title}</h3>
+                    <p className="text-xs text-[#787066] mt-1 line-clamp-2">{rec.prep_notes || rec.instructions}</p>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                  <div className="mt-4 pt-3 border-t border-[#F1EBE1] flex items-center justify-between text-xs text-[#5C554C]">
                     <span className="flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" /> {rec.prep_minutes} mnt · {rec.servings} porsi
+                      <Clock className="w-3.5 h-3.5 text-[#9C9387]" /> {rec.prep_minutes} mnt · {rec.servings} porsi
                     </span>
-                    <span className="font-semibold text-slate-900">{formatRp(rec.estimated_cost)}</span>
+                    <span className="font-semibold text-[#1F1D1A]">{formatRp(rec.estimated_cost)}</span>
                   </div>
                 </div>
               ))}
             </div>
+            )}
           </section>
         )}
 
         {tab === 'shopping' && (
-          <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="space-y-4">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Wallet className="w-5 h-5 text-emerald-600" />
-                  <h2 className="font-semibold text-base text-slate-900">Anggaran Mingguan</h2>
-                </div>
-
-                <form onSubmit={handleUpdateBudget} className="space-y-2">
-                  <label className="block text-xs text-slate-500">Batas Anggaran (Rp)</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      value={budgetInput}
-                      onChange={(e) => setBudgetInput(Number(e.target.value))}
-                      className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3.5 py-2 bg-slate-900 text-white text-xs font-medium rounded-xl"
-                    >
-                      Simpan
-                    </button>
+          <section className="space-y-4">
+            {/* Compact Budget Strip */}
+            <div className="bg-white border border-[#E9E1D4] rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-sm">
+                  <div>
+                    <span className="text-[#787066] block text-[11px]">Anggaran</span>
+                    <span className="font-semibold text-[#1F1D1A]">{formatRp(weeklyBudget)}</span>
                   </div>
-                </form>
-
-                <div className="pt-3 border-t border-slate-100 space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Total Estimasi</span>
-                    <span className="font-semibold">{formatRp(totalEstimatedShopping)}</span>
+                  <div>
+                    <span className="text-[#787066] block text-[11px]">Estimasi</span>
+                    <span className="font-semibold text-[#1F1D1A]">{formatRp(totalEstimatedShopping)}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Sudah Dibeli</span>
+                  <div>
+                    <span className="text-[#787066] block text-[11px]">Sudah Dibeli</span>
                     <span className="font-semibold text-emerald-600">{formatRp(totalActualSpent)}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Sisa Anggaran</span>
-                    <span className={`font-semibold ${remainingBudget < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                  <div>
+                    <span className="text-[#787066] block text-[11px]">Sisa</span>
+                    <span className={`font-semibold ${remainingBudget < 0 ? 'text-rose-600' : 'text-[#1F1D1A]'}`}>
                       {formatRp(remainingBudget)}
                     </span>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowEditBudget((v) => !v)}
+                  className="text-xs font-medium px-3 py-1.5 rounded-xl border border-[#E9E1D4] hover:bg-[#FAF6EE] text-[#433E37] transition"
+                >
+                  {showEditBudget ? 'Tutup' : 'Atur Anggaran'}
+                </button>
               </div>
 
-              <form onSubmit={handleAddShoppingItem} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-                <h3 className="font-semibold text-sm text-slate-900">Tambah Item Belanja</h3>
-                <input
-                  type="text"
-                  required
-                  value={shopName}
-                  onChange={(e) => setShopName(e.target.value)}
-                  placeholder="Nama bahan (mis: Telur Ayam)"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                />
-                <div className="grid grid-cols-2 gap-2">
+              {showEditBudget && (
+                <form onSubmit={handleUpdateBudget} className="flex gap-2 pt-2 border-t border-[#F1EBE1]">
                   <input
                     type="number"
-                    value={shopQty}
-                    onChange={(e) => setShopQty(Number(e.target.value))}
-                    placeholder="Jumlah"
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(Number(e.target.value))}
+                    placeholder="Batas Anggaran (Rp)"
+                    className="flex-1 px-3 py-1.5 text-sm border border-[#E9E1D4] rounded-xl"
                   />
-                  <input
-                    type="text"
-                    value={shopUnit}
-                    onChange={(e) => setShopUnit(e.target.value)}
-                    placeholder="Satuan (kg/ikat)"
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={shopCat}
-                    onChange={(e) => setShopCat(e.target.value as ShoppingCategory)}
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 bg-[#2C2621] text-white text-xs font-medium rounded-xl"
                   >
-                    {SHOPPING_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    value={shopEst}
-                    onChange={(e) => setShopEst(Number(e.target.value))}
-                    placeholder="Estimasi Rp"
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition"
-                >
-                  + Tambah ke Daftar
-                </button>
-              </form>
+                    Simpan
+                  </button>
+                </form>
+              )}
             </div>
 
-            <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-semibold text-base text-slate-900">Daftar Belanja Keluarga</h2>
-                <span className="text-xs text-slate-500">{checkedCount} dari {shoppingItems.length} selesai</span>
+            {/* Daftar Belanja Keluarga (langsung tampil tanpa scroll jauh) */}
+            <div className="bg-white border border-[#E9E1D4] rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold text-base text-[#1F1D1A]">Daftar Belanja Keluarga</h2>
+                  <span className="text-xs text-[#787066]">{checkedCount} dari {shoppingItems.length} selesai</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['all', 'pending', 'done'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setShopFilter(f)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                        shopFilter === f ? 'bg-[#2C2621] text-white' : 'bg-[#F3ECE1] text-[#5C554C] hover:text-[#1F1D1A]'
+                      }`}
+                    >
+                      {f === 'all' ? 'Semua' : f === 'pending' ? 'Belum' : 'Selesai'}
+                    </button>
+                  ))}
+                  {checkedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearCheckedShopping}
+                      className="text-xs font-medium text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-200 transition"
+                    >
+                      Bersihkan ({checkedCount})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAddShop((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 hover:opacity-90 text-white text-xs sm:text-sm font-medium rounded-xl transition"
+                    style={{ backgroundColor: activeTheme.primary }}
+                  >
+                    <Plus className="w-4 h-4" /> {showAddShop ? 'Tutup' : 'Tambah Item'}
+                  </button>
+                </div>
               </div>
 
+              {showAddShop && (
+                <form onSubmit={handleAddShoppingItem} className="p-3.5 rounded-xl bg-[#FAF6EE] border border-[#E9E1D4] space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={shopName}
+                      onChange={(e) => setShopName(e.target.value)}
+                      placeholder="Nama bahan (mis: Telur Ayam)"
+                      className="sm:col-span-2 px-3 py-2 text-sm bg-white border border-[#E9E1D4] rounded-xl"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        value={shopQty}
+                        onChange={(e) => setShopQty(Number(e.target.value))}
+                        placeholder="Qty"
+                        className="px-2.5 py-2 text-sm bg-white border border-[#E9E1D4] rounded-xl"
+                      />
+                      <input
+                        type="text"
+                        value={shopUnit}
+                        onChange={(e) => setShopUnit(e.target.value)}
+                        placeholder="Satuan"
+                        className="px-2.5 py-2 text-sm bg-white border border-[#E9E1D4] rounded-xl"
+                      />
+                    </div>
+                    <select
+                      value={shopCat}
+                      onChange={(e) => setShopCat(e.target.value as ShoppingCategory)}
+                      className="px-2.5 py-2 text-sm bg-white border border-[#E9E1D4] rounded-xl"
+                    >
+                      {SHOPPING_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      value={shopEst}
+                      onChange={(e) => setShopEst(Number(e.target.value))}
+                      placeholder="Harga Rp"
+                      className="px-2.5 py-2 text-sm bg-white border border-[#E9E1D4] rounded-xl"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddShop(false)}
+                      className="px-3 py-1.5 text-xs text-[#5C554C] hover:bg-white rounded-lg"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 text-white text-xs font-medium rounded-xl transition"
+                      style={{ backgroundColor: activeTheme.primary }}
+                    >
+                      Simpan Item
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {shoppingItems.length === 0 ? (
-                <p className="text-sm text-slate-500 py-8 text-center">
-                  Belum ada item belanja. Tambahkan manual atau sinkronkan dari Jadwal Meal Prep.
+                <p className="text-sm text-[#787066] py-8 text-center">
+                  Belum ada item belanja. Klik <strong>+ Tambah Item</strong> atau sinkronkan dari Jadwal Meal Prep.
                 </p>
               ) : (
-                <div className="divide-y divide-slate-100">
-                  {shoppingItems.map((item) => (
-                    <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                      <button
-                        onClick={() => handleToggleShopping(item)}
-                        className="flex items-center gap-3 text-left flex-1"
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition ${
-                            item.is_checked
-                              ? 'bg-emerald-600 border-emerald-600 text-white'
-                              : 'border-slate-300 bg-white'
-                          }`}
-                        >
-                          {item.is_checked && <Check className="w-3.5 h-3.5" />}
+                <div className="space-y-4">
+                  {SHOPPING_CATEGORIES.map((cat) => {
+                    const catItems = shoppingItems.filter((i) => {
+                      if (i.category !== cat) return false;
+                      if (shopFilter === 'pending') return !i.is_checked;
+                      if (shopFilter === 'done') return i.is_checked;
+                      return true;
+                    });
+                    if (catItems.length === 0) return null;
+                    const catSum = catItems.reduce(
+                      (s, i) => s + (i.actual_price ?? i.estimated_price ?? 0),
+                      0
+                    );
+                    return (
+                      <div key={cat} className="space-y-1">
+                        <div className="flex items-center justify-between px-2.5 py-1 bg-[#FAF6EE] rounded-lg text-xs">
+                          <span className="font-semibold text-[#433E37]">{cat}</span>
+                          <span className="text-[#787066] font-medium">{formatRp(catSum)}</span>
                         </div>
-                        <div>
-                          <p className={`text-sm font-medium ${item.is_checked ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                            {item.name}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {item.quantity} {item.unit} · {item.category}
-                          </p>
-                        </div>
-                      </button>
+                        <div className="divide-y divide-[#F1EBE1]">
+                          {catItems.map((item) => (
+                            <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
+                              <button
+                                onClick={() => handleToggleShopping(item)}
+                                className="flex items-center gap-3 text-left flex-1 min-w-0"
+                              >
+                                <div
+                                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 transition ${
+                                    item.is_checked
+                                      ? 'bg-emerald-500 text-white'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {item.is_checked ? <Check className="w-4 h-4" /> : item.name.charAt(0).toUpperCase()}
+                                </div>
+                                <div className="min-w-0">
+                                  <p className={`text-sm font-medium truncate ${item.is_checked ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                                    {item.name}
+                                  </p>
+                                  <p className="text-xs text-slate-400">
+                                    {item.quantity} {item.unit} · {item.category}
+                                  </p>
+                                </div>
+                              </button>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
-                          <span className="text-[11px] text-slate-400">Rp</span>
-                          <input
-                            type="number"
-                            min={0}
-                            step={500}
-                            defaultValue={item.actual_price ?? item.estimated_price}
-                            key={`${item.id}-${item.actual_price ?? item.estimated_price}`}
-                            onBlur={(e) => handleUpdateShoppingPrice(item, Number(e.target.value))}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.currentTarget.blur();
-                              }
-                            }}
-                            title="Ubah harga bahan (otomatis sinkron ke Buku Menu)"
-                            className="w-20 text-right text-xs sm:text-sm font-medium text-slate-800 bg-transparent focus:outline-none"
-                          />
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex items-center gap-1 bg-[#FAF6EE] hover:border-[#E3A994] focus-within:border-[#C25E3B] border border-[#E9E1D4] rounded-lg px-2 py-1 transition">
+                                  <Pencil className="w-3 h-3 text-[#9C9387]" />
+                                  <span className="text-[11px] text-[#9C9387]">Rp</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={500}
+                                    defaultValue={item.actual_price ?? item.estimated_price}
+                                    key={`${item.id}-${item.actual_price ?? item.estimated_price}`}
+                                    onBlur={(e) => handleUpdateShoppingPrice(item, Number(e.target.value))}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    title="Ubah harga bahan (otomatis sinkron ke Buku Menu)"
+                                    className="w-20 text-right text-xs sm:text-sm font-medium text-[#2E2A25] bg-transparent focus:outline-none"
+                                  />
+                                </div>
+                                <button
+                                  onClick={() => handleDeleteShopping(item.id)}
+                                  className="text-[#9C9387] hover:text-rose-600 p-1"
+                                  title="Hapus item"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                        <button
-                          onClick={() => handleDeleteShopping(item.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1"
-                          title="Hapus item"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
           </section>
         )}
-
-        {tab === 'family' && (
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <h2 className="font-semibold text-base text-slate-900">Anggota Keluarga</h2>
-              <p className="text-xs text-slate-500">
-                Catat preferensi atau alergi makanan tiap anggota keluarga agar meal prep lebih tepat.
-              </p>
-
-              <div className="space-y-2.5">
-                {members.map((m) => (
-                  <div key={m.id} className="p-3 rounded-xl border border-slate-100 bg-slate-50 flex justify-between items-center">
-                    <div>
-                      <p className="text-sm font-medium text-slate-900">
-                        {m.name} <span className="text-xs font-normal text-emerald-700">({m.role})</span>
-                      </p>
-                      <p className="text-xs text-slate-500">{m.dietary_notes || 'Tidak ada pantangan khusus'}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <form onSubmit={handleAddMember} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 self-start">
-              <h3 className="font-semibold text-base text-slate-900">Tambah Anggota Keluarga</h3>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Nama</label>
-                <input
-                  type="text"
-                  required
-                  value={memberName}
-                  onChange={(e) => setMemberName(e.target.value)}
-                  placeholder="Contoh: Adik Budi"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Peran</label>
-                <select
-                  value={memberRole}
-                  onChange={(e) => setMemberRole(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                >
-                  <option value="Ibu">Ibu</option>
-                  <option value="Ayah">Ayah</option>
-                  <option value="Anak">Anak</option>
-                  <option value="Lansia">Orang Tua / Lansia</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Catatan Makanan / Alergi</label>
-                <input
-                  type="text"
-                  value={memberNotes}
-                  onChange={(e) => setMemberNotes(e.target.value)}
-                  placeholder="Mis: Tidak pedas, alergi udang"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition"
-              >
-                Simpan Anggota
-              </button>
-            </form>
-          </section>
-        )}
+        </div>
       </main>
 
       {pickerSlot && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#2C2621]/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base">
                 Pilih Menu — {DAYS[pickerSlot.dayIndex]} ({pickerSlot.mealSlot})
               </h3>
-              <button onClick={() => setPickerSlot(null)} className="text-slate-400 hover:text-slate-700">
+              <button onClick={() => setPickerSlot(null)} className="text-[#9C9387] hover:text-[#433E37]">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1039,13 +1668,13 @@ export default function MealPrepDashboard({
                 <button
                   key={rec.id}
                   onClick={() => handleAssignMeal(rec)}
-                  className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition flex items-center justify-between"
+                  className="w-full text-left p-3 rounded-xl border border-[#E9E1D4] hover:border-[#C25E3B] hover:bg-[#FFF5F0] transition flex items-center justify-between"
                 >
                   <div>
-                    <p className="text-sm font-medium text-slate-900">{rec.title}</p>
-                    <p className="text-xs text-slate-500">{rec.category} · {rec.prep_minutes} mnt</p>
+                    <p className="text-sm font-medium text-[#1F1D1A]">{rec.title}</p>
+                    <p className="text-xs text-[#787066]">{rec.category} · {rec.prep_minutes} mnt</p>
                   </div>
-                  <span className="text-xs font-semibold text-emerald-700">{formatRp(rec.estimated_cost)}</span>
+                  <span className="text-xs font-semibold text-[color:var(--brand-primary)]">{formatRp(rec.estimated_cost)}</span>
                 </button>
               ))}
             </div>
@@ -1054,24 +1683,24 @@ export default function MealPrepDashboard({
       )}
 
       {activeRecipe && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#2C2621]/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-start justify-between">
               <div>
-                <span className="text-xs font-medium text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                <span className="text-xs font-medium text-[color:var(--brand-primary)] bg-[color:var(--brand-tint)] px-2.5 py-0.5 rounded-full">
                   {activeRecipe.category}
                 </span>
-                <h3 className="text-lg font-semibold text-slate-900 mt-1.5">{activeRecipe.title}</h3>
+                <h3 className="text-lg font-semibold text-[#1F1D1A] mt-1.5">{activeRecipe.title}</h3>
               </div>
-              <button onClick={() => { setActiveRecipe(null); setConfirmDeleteId(null); }} className="text-slate-400 hover:text-slate-700">
+              <button onClick={() => { setActiveRecipe(null); setConfirmDeleteId(null); }} className="text-[#9C9387] hover:text-[#433E37]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 p-3 rounded-xl text-xs">
-              <div><p className="text-slate-400">Waktu</p><p className="font-semibold">{activeRecipe.prep_minutes} mnt</p></div>
-              <div><p className="text-slate-400">Porsi</p><p className="font-semibold">{activeRecipe.servings} org</p></div>
-              <div><p className="text-slate-400">Estimasi</p><p className="font-semibold">{formatRp(activeRecipe.estimated_cost)}</p></div>
+            <div className="grid grid-cols-3 gap-2 text-center bg-[#FAF6EE] p-3 rounded-xl text-xs">
+              <div><p className="text-[#9C9387]">Waktu</p><p className="font-semibold">{activeRecipe.prep_minutes} mnt</p></div>
+              <div><p className="text-[#9C9387]">Porsi</p><p className="font-semibold">{activeRecipe.servings} org</p></div>
+              <div><p className="text-[#9C9387]">Estimasi</p><p className="font-semibold">{formatRp(activeRecipe.estimated_cost)}</p></div>
             </div>
 
             {activeRecipe.prep_notes && (
@@ -1081,12 +1710,12 @@ export default function MealPrepDashboard({
             )}
 
             <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Bahan-bahan</h4>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#787066] mb-2">Bahan-bahan</h4>
               <ul className="space-y-1.5 text-sm">
                 {(activeRecipe.ingredients || []).map((ing, idx) => (
-                  <li key={idx} className="flex justify-between border-b border-slate-100 pb-1">
+                  <li key={idx} className="flex justify-between border-b border-[#F1EBE1] pb-1">
                     <span>{ing.name} ({ing.qty} {ing.unit})</span>
-                    <span className="text-slate-500">{formatRp(ing.est_price)}</span>
+                    <span className="text-[#787066]">{formatRp(ing.est_price)}</span>
                   </li>
                 ))}
               </ul>
@@ -1094,16 +1723,16 @@ export default function MealPrepDashboard({
 
             {activeRecipe.instructions && (
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Cara Masak</h4>
-                <p className="text-sm text-slate-700 whitespace-pre-line">{activeRecipe.instructions}</p>
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-[#787066] mb-1">Cara Masak</h4>
+                <p className="text-sm text-[#433E37] whitespace-pre-line">{activeRecipe.instructions}</p>
               </div>
             )}
 
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div className="pt-3 border-t border-[#F1EBE1] flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => openEditRecipe(activeRecipe)}
-                className="flex-1 py-2 px-3 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50 text-slate-700 text-xs font-medium transition"
+                className="flex-1 py-2 px-3 rounded-xl border border-[#E9E1D4] hover:border-[#E3A994] hover:bg-[#FFF5F0] text-[#433E37] text-xs font-medium transition"
               >
                 Edit Menu
               </button>
@@ -1119,7 +1748,7 @@ export default function MealPrepDashboard({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(null)}
-                    className="py-2 px-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs"
+                    className="py-2 px-2.5 rounded-xl border border-[#E9E1D4] text-[#5C554C] text-xs"
                   >
                     Batal
                   </button>
@@ -1139,7 +1768,7 @@ export default function MealPrepDashboard({
       )}
 
       {(showNewRecipe || editingRecipe) && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#2C2621]/40 flex items-center justify-center p-4">
           <form
             onSubmit={editingRecipe ? handleUpdateRecipe : handleCreateRecipe}
             className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -1154,31 +1783,31 @@ export default function MealPrepDashboard({
                   setShowNewRecipe(false);
                   setEditingRecipe(null);
                 }}
-                className="text-slate-400 hover:text-slate-700"
+                className="text-[#9C9387] hover:text-[#433E37]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Nama Menu</label>
+              <label className="block text-xs font-medium text-[#5C554C] mb-1">Nama Menu</label>
               <input
                 type="text"
                 required
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="Contoh: Soto Ayam Lamongan"
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Kategori</label>
+                <label className="block text-xs font-medium text-[#5C554C] mb-1">Kategori</label>
                 <select
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value as RecipeCategory)}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl bg-white"
                 >
                   {RECIPE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>{c}</option>
@@ -1187,13 +1816,13 @@ export default function MealPrepDashboard({
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-medium text-slate-600">Estimasi Biaya (Rp)</label>
+                  <label className="block text-xs font-medium text-[#5C554C]">Estimasi Biaya (Rp)</label>
                   <button
                     type="button"
                     onClick={() =>
                       setNewCost(newIngredients.reduce((s, i) => s + (Number(i.est_price) || 0), 0))
                     }
-                    className="text-[11px] text-emerald-700 hover:underline font-medium"
+                    className="text-[11px] text-[color:var(--brand-primary)] hover:underline font-medium"
                   >
                     Hitung dari bahan
                   </button>
@@ -1204,47 +1833,47 @@ export default function MealPrepDashboard({
                   step={1000}
                   value={newCost}
                   onChange={(e) => setNewCost(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Waktu (Menit)</label>
+                <label className="block text-xs font-medium text-[#5C554C] mb-1">Waktu (Menit)</label>
                 <input
                   type="number"
                   min={1}
                   value={newPrepMin}
                   onChange={(e) => setNewPrepMin(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Porsi (Orang)</label>
+                <label className="block text-xs font-medium text-[#5C554C] mb-1">Porsi (Orang)</label>
                 <input
                   type="number"
                   min={1}
                   value={newServings}
                   onChange={(e) => setNewServings(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Kalori (kkal)</label>
+                <label className="block text-xs font-medium text-[#5C554C] mb-1">Kalori (kkal)</label>
                 <input
                   type="number"
                   min={0}
                   value={newCalories}
                   onChange={(e) => setNewCalories(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
                 />
               </div>
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-600">Daftar Bahan</label>
+                <label className="text-xs font-medium text-[#5C554C]">Daftar Bahan</label>
                 <button
                   type="button"
                   onClick={() =>
@@ -1253,14 +1882,14 @@ export default function MealPrepDashboard({
                       { name: '', qty: 1, unit: 'pcs', category: 'Sayur & Buah', est_price: 0 },
                     ])
                   }
-                  className="text-xs font-medium text-emerald-700 hover:underline flex items-center gap-1"
+                  className="text-xs font-medium text-[color:var(--brand-primary)] hover:underline flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" /> Tambah Bahan
                 </button>
               </div>
               <div className="space-y-2">
                 {newIngredients.map((ing, idx) => (
-                  <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div key={idx} className="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#E9E1D4] space-y-2">
                     <div className="flex gap-2">
                       <input
                         type="text"
@@ -1271,7 +1900,7 @@ export default function MealPrepDashboard({
                             prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
                           )
                         }
-                        className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-[#E9E1D4] rounded-lg"
                       />
                       {newIngredients.length > 1 && (
                         <button
@@ -1279,7 +1908,7 @@ export default function MealPrepDashboard({
                           onClick={() =>
                             setNewIngredients((prev) => prev.filter((_, i) => i !== idx))
                           }
-                          className="text-slate-400 hover:text-rose-600 px-1"
+                          className="text-[#9C9387] hover:text-rose-600 px-1"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -1296,7 +1925,7 @@ export default function MealPrepDashboard({
                             prev.map((item, i) => (i === idx ? { ...item, qty: Number(e.target.value) } : item))
                           )
                         }
-                        className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                        className="px-2 py-1.5 text-xs bg-white border border-[#E9E1D4] rounded-lg"
                       />
                       <input
                         type="text"
@@ -1307,7 +1936,7 @@ export default function MealPrepDashboard({
                             prev.map((item, i) => (i === idx ? { ...item, unit: e.target.value } : item))
                           )
                         }
-                        className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                        className="px-2 py-1.5 text-xs bg-white border border-[#E9E1D4] rounded-lg"
                       />
                       <select
                         value={ing.category}
@@ -1318,7 +1947,7 @@ export default function MealPrepDashboard({
                             )
                           )
                         }
-                        className="px-1.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                        className="px-1.5 py-1.5 text-xs bg-white border border-[#E9E1D4] rounded-lg"
                       >
                         {SHOPPING_CATEGORIES.map((c) => (
                           <option key={c} value={c}>{c}</option>
@@ -1337,7 +1966,7 @@ export default function MealPrepDashboard({
                             )
                           )
                         }
-                        className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                        className="px-2 py-1.5 text-xs bg-white border border-[#E9E1D4] rounded-lg"
                       />
                     </div>
                   </div>
@@ -1346,30 +1975,30 @@ export default function MealPrepDashboard({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Catatan Meal Prep</label>
+              <label className="block text-xs font-medium text-[#5C554C] mb-1">Catatan Meal Prep</label>
               <input
                 type="text"
                 value={newPrepNotes}
                 onChange={(e) => setNewPrepNotes(e.target.value)}
                 placeholder="Mis: Tahan 3 hari di kulkas chiller"
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Cara Memasak Singkat</label>
+              <label className="block text-xs font-medium text-[#5C554C] mb-1">Cara Memasak Singkat</label>
               <textarea
                 rows={2}
                 value={newInstructions}
                 onChange={(e) => setNewInstructions(e.target.value)}
                 placeholder="Langkah memasak singkat..."
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-sm border border-[#E9E1D4] rounded-xl"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl transition"
+              className="w-full py-2.5 hover:opacity-90 text-white text-sm font-medium rounded-xl transition" style={{ backgroundColor: activeTheme.primary }}
             >
               {editingRecipe ? 'Simpan Perubahan' : 'Simpan ke Buku Menu'}
             </button>
@@ -1378,21 +2007,21 @@ export default function MealPrepDashboard({
       )}
 
       {showBulkRecipe && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#2C2621]/40 flex items-center justify-center p-4">
           <form onSubmit={handleBulkCreateRecipes} className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-base">Tambah Menu Massal</h3>
-                <p className="text-xs text-slate-500">Masukkan 1 menu per baris untuk disimpan sekaligus.</p>
+                <p className="text-xs text-[#787066]">Masukkan 1 menu per baris untuk disimpan sekaligus.</p>
               </div>
-              <button type="button" onClick={() => setShowBulkRecipe(false)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" onClick={() => setShowBulkRecipe(false)} className="text-[#9C9387] hover:text-[#433E37]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 text-slate-600">
-              <p className="font-medium text-slate-800">Format: Nama Menu | Kategori | Menit | Porsi | Estimasi Rp</p>
-              <p>Kategori valid: <span className="font-medium">Sarapan</span>, <span className="font-medium">Lauk Utama</span>, <span className="font-medium">Sayur &amp; Kuah</span>, <span className="font-medium">Camilan &amp; Bekal</span></p>
+            <div className="text-xs bg-[#FAF6EE] border border-[#E9E1D4] rounded-xl p-3 space-y-1 text-[#5C554C]">
+              <p className="font-medium text-[#2E2A25]">Format: Nama Menu | Kategori | Menit | Porsi | Rp | Bahan1:Qty:Satuan:Harga, Bahan2:...</p>
+              <p>Kategori: <span className="font-medium">Sarapan</span>, <span className="font-medium">Lauk Utama</span>, <span className="font-medium">Sayur &amp; Kuah</span>, <span className="font-medium">Camilan &amp; Bekal</span></p>
             </div>
 
             <textarea
@@ -1401,11 +2030,11 @@ export default function MealPrepDashboard({
               value={bulkRecipeText}
               onChange={(e) => setBulkRecipeText(e.target.value)}
               placeholder="Soto Ayam | Sayur & Kuah | 30 | 4 | 40000"
-              className="w-full px-3 py-2.5 text-xs font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              className="w-full px-3 py-2.5 text-xs font-mono border border-[#E9E1D4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C25E3B]/20"
             />
 
-            <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>Terdeteksi: <strong>{parsedBulkRecipes.length} menu</strong> siap disimpan</span>
+            <div className="flex items-center justify-between text-xs text-[#5C554C]">
+              <span>Terdeteksi: <strong>{parsedBulkRecipes.length} menu</strong> ({parsedBulkRecipes.reduce((s, r) => s + r.ingredients.length, 0)} bahan) siap disimpan</span>
               <button
                 type="button"
                 onClick={() => setBulkRecipeText('')}
@@ -1418,7 +2047,7 @@ export default function MealPrepDashboard({
             <button
               type="submit"
               disabled={parsedBulkRecipes.length === 0}
-              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-medium rounded-xl transition"
+              className="w-full py-2.5 bg-[#C25E3B] hover:bg-[#A94E2E] disabled:opacity-50 text-white text-sm font-medium rounded-xl transition"
             >
               Simpan {parsedBulkRecipes.length} Menu Sekaligus
             </button>
